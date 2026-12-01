@@ -23,26 +23,26 @@ class RootGUI:
 
 # Manuel/Auto Selection
 class ModeGUI:
-    def __init__(self, root: RootGUI, cage: CageHardware):
-        '''Initialize the mode selection GUI.'''
+    def __init__(self, root: Tk, cage: CageHardware):
+        """Initialize the mode selection GUI."""
         self.root = root
         self.cage = cage
 
         # Active worker tracking (fresh event created per task)
         self._worker_thread: threading.Thread | None = None
-        self._stop_event: threading.Thread | None = None
+        self._stop_event: threading.Event | None = None
 
         self.runEntry = ["runTime", "runSpeed", "startPos"]
-        self.entry_data: dict[str, StringVar] = {}
-        self.fields = ["Bx","By", "Bz"]
+        self.entry_data: Dict[str, StringVar] = {}
+        self.fields = ["Bx", "By", "Bz"]
         self.default_field = "0"
-        self.entry_field_data: dict[str, StringVar] = {}
+        self.entry_field_data: Dict[str, StringVar] = {}
         self.file_select = "zeroed.csv"
 
         # Default Parameters for Gen Sim
         self.pidTries = 30
         self.pidDelay = 100
-        
+
         self.run_clicked_file = StringVar()
         self.clicked_file = StringVar()
 
@@ -52,27 +52,23 @@ class ModeGUI:
         self.padx = 10
         self.pady = 5
 
-        # Program Main Frames - TOP LEFT (row=0, column=0)
-        self.frame          = LabelFrame(self.root, text="Select Manuel or Auto", padx=5, pady=5, bg="white")
-        self.label_Mode     = Label(self.frame,     text="Mode: ", bg="white", width=15, anchor="w")
-        # Input frame - BELOW mode selection (row=1, column=0)
-        self.input_frame    = LabelFrame(self.root, text="Input Desired PWM/Field Values", padx=5, pady=5, bg="white")
-        
+        # Program main frames
+        self.frame = LabelFrame(root, text="Select Manual or Auto", padx=5, pady=5, bg="white")
+        self.label_Mode = Label(self.frame, text="Mode: ", bg="white", width=15, anchor="w")
+        self.input_frame = LabelFrame(root, text="Input Desired PWM/Field Values", padx=5, pady=5, bg="white")
+
         # Create input widgets (must happen AFTER StringVar init)
         self._init_input_fields()
         self._create_run_widgets()
         self._create_sim_widgets()
-        
-        # Setup the Drop option menu and the button
+
+        # Setup the Drop option menu and Execute / Stop buttons
         self.ModeOptionMenu()
-        self.btn_Gen_Sim    = Button(self.frame, text="Execute", width=12, state="disabled", command=self._execute_mode)
-        self.btn_Stop_Sim   = Button(self.frame, text="Stop", width=12, state="disabled", command=self.stop_active_task)
+        self.btn_Gen_Sim = Button(self.frame, text="Execute", width=12, state="disabled", command=self._execute_mode)
+        self.btn_Stop_Sim = Button(self.frame, text="Stop", width=12, state="disabled", command=self.stop_active_task)
 
         # Layout the main frames on the root window
-        # Mode frame at TOP LEFT (row=0, column=0)
         self.frame.grid(row=0, column=0, padx=10, pady=10, sticky="new")
-        
-        # Layout the main frames on the root window
         self.input_frame.grid(row=1, column=0, padx=10, pady=10, sticky="new")
 
         # Layout the widgets inside the mode frame
@@ -84,7 +80,7 @@ class ModeGUI:
         # Ensure clean shutdown when window closes
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
-        # Set initial input state to Manual
+        # Set initial input state
         self._hide_input_widgets()
         self.publish_run()
 
@@ -132,149 +128,120 @@ class ModeGUI:
     #############################
     
     def _hide_input_widgets(self):
-        ''' To not have to waste resources on recreating widget, to hide widgets we can unmap them temporarily '''
         for widgets in self.input_frame.winfo_children():
             widgets.grid_forget()
-            
+
     def _init_input_fields(self):
-        self.entry_data["runTime"]  = StringVar(value="10000")
+        self.entry_data["runTime"] = StringVar(value="10000")
         self.entry_data["runSpeed"] = StringVar(value="1000")
         self.entry_data["startPos"] = StringVar(value="0")
         self.entry_data["pidTries"] = StringVar(value="30")
         self.entry_data["pidDelay"] = StringVar(value="100")
-        
-    def _get_gen_file_path(self):
+
+    def gen_file_ctrl(self):
         data = self.clicked_file.get()
         self.file_select = f"gen_csv/{data}"
-        print(f"[Mode_GUI/_get_gen_file_path]: {self.file_select}")
-    
-    def _get_run_file_path(self):
-        data = self.run_clicked_file.get()        
+        print(f"gen_file_ctrl: {self.file_select}")
+
+    def run_file_ctrl(self):
+        data = self.run_clicked_file.get()
         self.file_select = f"run_csv/{data}"
-        print(f"[Mode_GUI/_get_run_file_path]: {self.file_select}")
-        
+        print(f"run_file_ctrl: {self.file_select}")
+
     def _create_run_widgets(self):
-        ''' Goes to curr. wd and retrives every csv file in `run_csv/` '''
         self.run_csv_files = list((Path.cwd() / "run_csv").glob("*.csv"))
         self.run_file_list = ["-"] + [file.name for file in self.run_csv_files]
-        self.run_clicked_file.set('-')
+        self.run_clicked_file.set("-")
 
         self.drop_runfile_label = Label(
             self.input_frame, text="Run Sim File (csv)", bg="white", width=self.widget_width, anchor="w"
         )
         self.drop_runfile = OptionMenu(
-            self.input_frame, self.run_clicked_file, *self.run_file_list, command=lambda *_: self._get_run_file_path()
+            self.input_frame, self.run_clicked_file, *self.run_file_list, command=lambda *_: self.run_file_ctrl()
         )
         self.drop_runfile.config(width=self.widget_width)
-        
-        self.run_widgets_maps = {
-            'runTime': 'Run Time:',
-            'runSpeed': 'Run Speed:', 
-            'startPos': 'Start Position:'
-        }
 
+        self.run_widgets_maps = {
+            "runTime": "Run Time:",
+            "runSpeed": "Run Speed:",
+            "startPos": "Start Position:",
+        }
         self.run_widgets: dict[str, tuple] = {}
-        for key, text in self.run_widgets_maps.items(): 
+        for key, text in self.run_widgets_maps.items():
             label = Label(self.input_frame, text=text, bg="white", width=15, anchor="w")
             entry = Entry(self.input_frame, textvariable=self.entry_data[key], width=20)
             self.run_widgets[key] = (label, entry)
 
-        # Set instance attributes for the old code to still work (_run_gen_sim uses these)
-        self.label_runTime,  self.entry_runTime = self.run_widgets['runTime']
-        self.label_runSpeed, self.entry_runSpeed = self.run_widgets['runSpeed']
-        self.label_startPos, self.entry_startPos = self.run_widgets['startPos']
+        self.label_runTime, self.entry_runTime = self.run_widgets["runTime"]
+        self.label_runSpeed, self.entry_runSpeed = self.run_widgets["runSpeed"]
+        self.label_startPos, self.entry_startPos = self.run_widgets["startPos"]
 
     def _create_sim_widgets(self):
-        ''' Goes to curr. wd and retrives every csv file in `gen_csv/` '''
         self.csv_files = list((Path.cwd() / "gen_csv").glob("*.csv"))
         self.file_list = ["-"] + [file.name for file in self.csv_files]
-        self.clicked_file.set('-')
+        self.clicked_file.set("-")
 
         self.drop_file_label = Label(
             self.input_frame, text="Gen Sim File (csv)", bg="white", width=self.widget_width, anchor="w"
         )
         self.drop_file = OptionMenu(
-            self.input_frame, self.clicked_file, *self.file_list, command=lambda *_: self._get_gen_file_path()
+            self.input_frame, self.clicked_file, *self.file_list, command=lambda *_: self.gen_file_ctrl()
         )
         self.drop_file.config(width=self.widget_width)
-        # Additional Information for Simulation Configurations
+
         self.pid_tries_label = Label(
             self.input_frame, text="PID Attempts (#)", bg="white", width=self.widget_width, anchor="w"
         )
-        self.pid_tries_entry = Entry(
-            self.input_frame, textvariable=self.entry_data['pidTries'], width=self.widget_width
-        )
+        self.pid_tries_entry = Entry(self.input_frame, textvariable=self.entry_data["pidTries"], width=self.widget_width)
+
         self.pid_delay_label = Label(
             self.input_frame, text="PID Delay (ms, min 65) ", bg="white", width=self.widget_width, anchor="w"
         )
-        self.pid_delay_entry = Entry(
-            self.input_frame, textvariable=self.entry_data['pidDelay'], width=self.widget_width
-        )
+        self.pid_delay_entry = Entry(self.input_frame, textvariable=self.entry_data["pidDelay"], width=self.widget_width)
 
     def publish_run(self):
-        ''' Internal layout for run simulation input frame '''
         self.input_frame.config(text="Running Simulation Parameters")
-
-        # Internal layout for input frame
         self.label_runTime.grid(row=0, column=0, sticky="w", padx=self.widget_padx, pady=self.widget_pady)
         self.entry_runTime.grid(row=0, column=1, padx=self.widget_padx, pady=self.widget_pady)
-
         self.label_runSpeed.grid(row=1, column=0, sticky="w", padx=self.widget_padx, pady=self.widget_pady)
         self.entry_runSpeed.grid(row=1, column=1, padx=self.widget_padx, pady=self.widget_pady)
-        
         self.label_startPos.grid(row=2, column=0, sticky="w", padx=self.widget_padx, pady=self.widget_pady)
         self.entry_startPos.grid(row=2, column=1, padx=self.widget_padx, pady=self.widget_pady)
-
         self.drop_runfile_label.grid(row=3, column=0, padx=self.widget_padx, pady=self.widget_pady)
         self.drop_runfile.grid(row=3, column=1, padx=self.widget_padx, pady=self.widget_pady)
-    
-    def publish_gen(self):
-        '''Internal Layout for generate simulation input frame '''
-        self.input_frame.config(text="Generate Simulation Parameters")
 
+    def publish_gen(self):
+        self.input_frame.config(text="Generate Simulation Parameters")
         self.pid_tries_label.grid(row=1, column=0, padx=self.widget_padx, pady=self.widget_pady)
         self.pid_tries_entry.grid(row=1, column=1, padx=self.widget_padx, pady=self.widget_pady)
-
         self.pid_delay_label.grid(row=2, column=0, padx=self.widget_padx, pady=self.widget_pady)
         self.pid_delay_entry.grid(row=2, column=1, padx=self.widget_padx, pady=self.widget_pady)
-
         self.drop_file_label.grid(row=3, column=0, padx=self.widget_padx, pady=self.widget_pady)
         self.drop_file.grid(row=3, column=1, padx=self.widget_padx, pady=self.widget_pady)
 
     def ModeOptionMenu(self):
-        '''
-        Method to Get the available modes and list them into the drop menu. 
-        Generate the list of available modes via the new requirements we 
-        will still need the manual mode, the zero is an addition, which 
-        should be easy, the generate sim will just be connecting to PySol
-        '''
         modes: list[str] = ["-", "Run Simulation", "Zero", "Generate Simulation"]
         self.clicked_Mode = StringVar(value=modes[0])
-
         self.drop_Mode = OptionMenu(self.frame, self.clicked_Mode, *modes, command=lambda *_: self.mode_ctrl())
-        self.drop_Mode.config(width=15)      
+        self.drop_Mode.config(width=15)
 
     def mode_ctrl(self):
-        """
-        Method to keep the connect button disabled if all the
-        conditions are not cleared.
-        """
+        # Stop any active simulation when switching modes
         self.stop_active_task()
+
         selected = self.clicked_Mode.get()
         if "-" in selected:
             self.btn_Gen_Sim["state"] = "disabled"
         else:
-            # Places the .csv drop box used to  self.public_sim() 
             self._hide_input_widgets()
             if "Generate Simulation" in selected:
-                self.publish_gen() 
+                self.publish_gen()
             elif "Zero" in selected or "Run Simulation" in selected:
                 self.publish_run()
                 self.entry_runTime.focus()
-
             self.btn_Gen_Sim["state"] = "active"
 
-        # Create graphs if they don't exist
+        # Pass self.cage instead of self.serial when GraphGui is updated
         if self.graphs is None:
             self.graphs = GraphGui(self.root, self.cage)
 

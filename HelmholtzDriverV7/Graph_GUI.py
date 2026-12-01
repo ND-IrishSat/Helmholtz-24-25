@@ -1,203 +1,154 @@
+from collections import deque
 from tkinter import *
 
 import matplotlib.pyplot as plt
+import numpy as np
+from cage_hardware import CageHardware
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
-import threading
-import numpy as np     
-import time
 
-class GraphGui():
-    def UI_contrl(self):
-        next_time = time.time()
-        while True:
-            # Check if Paused_Serial is True
-            if not self.paused_serial:
-                self.update_plot()
-                
-            # Loop function every 100 ms
-            next_time += 0.1
-            sleep_time = next_time - time.time()
-            if sleep_time > 0:
-                time.sleep(sleep_time)
-            else:
-                next_time = time.time()
-                
-    # def clean_up(self):
-    #    for frame in self.figs:
-    #        fig = frame[0]
-    #        plt.close(fig)       
-    #    self.figs.clear()
-    #    print("clean_up: all figures are cleaned up")
-
-    
-    def __init__(self, root, serial):
-        '''
-        Graph GUI - RIGHT SIDE of the window
-        All graphs placed in column=1 (right column)
-        '''
+class GraphGui:
+    def __init__(self, root: Tk, cage: CageHardware):
+        """
+        Graph GUI - RIGHT SIDE of the window.
+        Polls CageHardware on the Tkinter main thread via root.after().
+        """
         self.root = root
-        self.serial = serial
-        self.paused_serial = False
-        
+        self.cage = cage
+        self.live_mode = True
+        self._after_id = None
+
         # Container frame for all graphs - RIGHT SIDE (row=0, column=1)
         self.container_frame = Frame(root, bg="white")
         self.container_frame.grid(row=0, column=1, rowspan=3, padx=10, pady=10, sticky="nsew")
-        
-        # Frame for the graphs
+
+        # Frame and figure tracking
         self.frames = []
         self.figs = []
-        self.ControlFrames = []
         self.totalframes = 0
-        
-        # Value Arrays
-        self.time = []
-        self.previous_magnetic_field = None
-        self.xmag = []
-        self.ymag = []
-        self.zmag = []
-        self.sim = []
-        self.tot = []
-        
-        # Sliding window size (number of points to display)
+
+        # Sliding window buffers (bounded to avoid unbounded memory growth)
         self.window_size = 500
-        
+        self.sample_count = 0
+        self.time_buf = deque(maxlen=self.window_size)
+        self.xmag = deque(maxlen=self.window_size)
+        self.ymag = deque(maxlen=self.window_size)
+        self.zmag = deque(maxlen=self.window_size)
+        self.sim = deque(maxlen=self.window_size)
+        self.tot = deque(maxlen=self.window_size)
+
         # Add the first chart automatically
         self.AddMasterFrame()
         self.AddGraph()
-        
-        # Start UI_Contr Thread
-        threading.Thread(target=self.UI_contrl, daemon=True).start()
 
-    def AddMasterFrame(self):
-        '''Create a new frame for a chart'''
-        self.frames.append(LabelFrame(self.container_frame, 
-                                      text=f"Display Manager-{len(self.frames)+1}",
-                                      pady=5, padx=5, bg="white"))
+        # Start main-thread UI polling loop (100 ms interval)
+        self._poll_loop()
+
+    def _poll_loop(self) -> None:
+        """Main-thread UI timer loop (replaces unsafe daemon thread)."""
+        if self.live_mode:
+            self.update_plot()
+        self._after_id = self.root.after(100, self._poll_loop)
+
+    def stop_polling(self) -> None:
+        """Cancel scheduled Tkinter callbacks on window close."""
+        if self._after_id is not None:
+            self.root.after_cancel(self._after_id)
+            self._after_id = None
+
+    def AddMasterFrame(self) -> None:
+        """Create a new frame for a chart."""
+        frame = LabelFrame(
+            self.container_frame,
+            text=f"Display Manager-{len(self.frames) + 1}",
+            pady=5,
+            padx=5,
+            bg="white",
+        )
+        self.frames.append(frame)
         self.totalframes = len(self.frames) - 1
-        
-        # Stack graphs vertically in the container
-        self.frames[self.totalframes].grid(row=self.totalframes, column=0, 
-                                          padx=5, pady=5, sticky="nsew")
-        
-        # Configure container to expand graphs
+
+        frame.grid(row=self.totalframes, column=0, padx=5, pady=5, sticky="nsew")
         self.container_frame.grid_rowconfigure(self.totalframes, weight=1)
         self.container_frame.grid_columnconfigure(0, weight=1)
 
-    def AddGraph(self):
-        '''Setup the figure and plot for the current frame'''
-        self.figs.append([])
-        
-        # Initialize figure
-        self.figs[self.totalframes].append(plt.Figure(figsize=(8, 4), dpi=80))
-        
-        # Initialize the plot
-        self.figs[self.totalframes].append(
-            self.figs[self.totalframes][0].add_subplot(111))
-        
-        # Initialize the canvas
-        self.figs[self.totalframes].append(FigureCanvasTkAgg(
-            self.figs[self.totalframes][0], master=self.frames[self.totalframes]))
+    def AddGraph(self) -> None:
+        """Setup the figure, axes, reusable Line2D artists, and canvas."""
+        fig = plt.Figure(figsize=(8, 4), dpi=80)
+        ax = fig.add_subplot(111)
+        canvas = FigureCanvasTkAgg(fig, master=self.frames[self.totalframes])
 
-        # Place the canvas - graph on the right (column=1)
-        self.figs[self.totalframes][2].get_tk_widget().grid(
-            column=1, row=0, sticky="nsew")
-        
-        # Configure grid weights for resizing
+        ax.set_ylabel("Magnetic Field (uT)")
+        ax.set_xlabel("Time (S)")
+        ax.set_ylim(-5, 45)
+
+        # Initialize Line2D objects once for fast in-place updates
+        (self.tot_line,) = ax.plot([], [], color="black", label="Total Field")
+        (self.sim_line,) = ax.plot([], [], color="red", label="Simulated Field")
+        ax.legend(loc="upper left")
+
+        self.figs.append((fig, ax, canvas))
+
+        canvas.get_tk_widget().grid(column=1, row=0, sticky="nsew")
         self.frames[self.totalframes].grid_columnconfigure(1, weight=1)
         self.frames[self.totalframes].grid_rowconfigure(0, weight=1)
-        
-    def update_plot(self):
-        value = self.serial.read_value()
-        print(f"update plot: {value}")
-        
-        if value is not None:
-            try:
-                self.xmag.append(value[0])
-                self.ymag.append(value[1])
-                self.zmag.append(value[2])
-                self.sim.append(value[3])
-            except:
-                print("UP. Could not append new values")
-                self.xmag.append(self.xmag[len(self.xmag) - 1])
-                self.ymag.append(self.ymag[len(self.ymag) - 1])
-                self.zmag.append(self.zmag[len(self.zmag) - 1])
-                self.sim.append(self.sim[len(self.sim) - 1])
-            
-            current_magnetic_field = np.sqrt((self.xmag[len(self.xmag) - 1]**2) + (self.ymag[len(self.xmag) - 1]**2) + (self.zmag[len(self.xmag) - 1]**2))
-            
-            # 2/12 attempt to filter
-            if len(self.tot) - 10 > 1:
-                self.previous_magnetic_field = self.tot[len(self.tot) - 1]
-            else:
-                self.previous_magnetic_field = current_magnetic_field
-            
-            if abs(current_magnetic_field) < abs(self.previous_magnetic_field) - 30 or abs(current_magnetic_field) > abs(self.previous_magnetic_field) + 30:
-                print("jump occured: {current_magnetic_field} vs {previous_magnetic_field}")
-                current_magnetic_field = self.previous_magnetic_field
-                
-            self.tot.append(current_magnetic_field)
-            self.time.append(len(self.time) * 0.1)
 
-            # keep all data but only plot the last window_size points
-            start_idx = max(0, len(self.time) - self.window_size)
-            time_window = self.time[start_idx:]
-            xmag_window = self.xmag[start_idx:]
-            ymag_window = self.ymag[start_idx:]
-            zmag_window = self.zmag[start_idx:]
-            sim_window  = self.sim[start_idx:]
-            tot_window  = self.tot[start_idx:]
+    def update_plot(self) -> None:
+        """Fetch latest immutable (x, y, z) snapshot from CageHardware and redraw."""
+        mag = self.cage.get_magnetometer()
 
-            # Show Data on graph (only last window_size points)
-            self.figs[self.totalframes][1].clear()
-            self.figs[self.totalframes][1].set_ylabel("Magnetic Field (uT)")
-            self.figs[self.totalframes][1].set_xlabel("Time (S)")
-            self.figs[self.totalframes][1].set_ylim(-5, 45)
-            self.figs[self.totalframes][1].plot(time_window, tot_window, color='black', label='Total Field')
-            self.figs[self.totalframes][1].plot(time_window, sim_window, color='red', label='Simulated Field')
-            self.figs[self.totalframes][1].legend(loc='upper left')
-            self.figs[self.totalframes][2].draw()
-            
-            # Used to show case the x, y, and z magnetic fields
-            #self.figs[self.totalframes][1].plot(time_window, xmag_window, color='green', label='X Field')
-            #self.figs[self.totalframes][1].plot(time_window, ymag_window, color='red', label='Y Field')
-            #self.figs[self.totalframes][1].plot(time_window, zmag_window, color='blue', label='Z Field')     
-
+        if mag is not None and len(mag) >= 3:
+            bx, by, bz = float(mag[0]), float(mag[1]), float(mag[2])
+        elif self.xmag:
+            # Hold last valid reading if sensor hasn't produced a new sample yet
+            bx, by, bz = self.xmag[-1], self.ymag[-1], self.zmag[-1]
         else:
-            # Appends the last object in the list
-            print ("print value was None")
-            self.xmag.append(self.xmag[len(self.xmag) - 1])
-            self.ymag.append(self.ymag[len(self.ymag) - 1])
-            self.zmag.append(self.zmag[len(self.zmag) - 1])
-            self.sim.append(self.sim[len(self.sim) - 1])
-            self.tot.append(self.tot[len(self.tot) - 1])
-            self.time.append(len(self.time) * 0.1)
+            # Wait until first valid packet arrives before plotting
+            return
 
-            # keep all data but only plot the last window_size points
-            start_idx = max(0, len(self.time) - self.window_size)
-            time_window = self.time[start_idx:]
-            xmag_window = self.xmag[start_idx:]
-            ymag_window = self.ymag[start_idx:]
-            zmag_window = self.zmag[start_idx:]
-            sim_window  = self.sim[start_idx:]
-            tot_window  = self.tot[start_idx:]
+        # Optional: if you add get_latest_sim() to CageHardware, fetch it here
+        sim_val = getattr(self.cage, "get_latest_sim", lambda: 0.0)()
 
-            # Show Data on graph (only last window_size points)
-            self.figs[self.totalframes][1].clear()
-            self.figs[self.totalframes][1].set_ylabel("Magnetic Field (uT)")
-            self.figs[self.totalframes][1].set_xlabel("Time (S)")
-            self.figs[self.totalframes][1].set_ylim(-5, 45)
-            self.figs[self.totalframes][1].plot(time_window, tot_window, color='black', label='Total Field')
-            self.figs[self.totalframes][1].plot(time_window, sim_window, color='red', label='Simulated Field')
-            self.figs[self.totalframes][1].legend(loc='upper left')
-            self.figs[self.totalframes][2].draw()
-            
-    def set_graph(self, totalMag, simMag, timeVector):
-        # Show Data on graph (only last window_size points)
-        self.figs[self.totalframes][1].clear()
-        self.figs[self.totalframes][1].set_ylabel("Magnetic Field (uT)")
-        self.figs[self.totalframes][1].set_xlabel("Time (mS)")
-        self.figs[self.totalframes][1].plot(timeVector, totalMag, color='green', label='Total Mag Field')
-        self.figs[self.totalframes][1].plot(timeVector, simMag, color='red', label='Simulated Field')
-        self.figs[self.totalframes][1].legend(loc ='upper left')
-        self.figs[self.totalframes][2].draw()
+        current_mag = float(np.sqrt(bx**2 + by**2 + bz**2))
+
+        # Spike filter (> 30 uT single-step jump rejection)
+        if len(self.tot) > 10:
+            prev_mag = self.tot[-1]
+            if abs(current_mag - prev_mag) > 30:
+                print(f"Jump filtered: {current_mag:.2f} vs {prev_mag:.2f}")
+                current_mag = prev_mag
+
+        self.xmag.append(bx)
+        self.ymag.append(by)
+        self.zmag.append(bz)
+        self.sim.append(sim_val)
+        self.tot.append(current_mag)
+        self.time_buf.append(self.sample_count * 0.1)
+        self.sample_count += 1
+
+        # Update existing Line2D data instead of clearing the axes every 100 ms
+        _, ax, canvas = self.figs[self.totalframes]
+        t_data = list(self.time_buf)
+        self.tot_line.set_data(t_data, list(self.tot))
+        self.sim_line.set_data(t_data, list(self.sim))
+
+        ax.set_xlim(t_data[0], max(t_data[-1], t_data[0] + 1.0))
+        canvas.draw_idle()
+
+    def set_graph(self, totalMag, simMag, timeVector) -> None:
+        """Display static post-simulation results (pauses live scrolling until resumed)."""
+        self.live_mode = False
+        _, ax, canvas = self.figs[self.totalframes]
+        ax.set_xlabel("Time (mS)")
+        self.tot_line.set_data(timeVector, totalMag)
+        self.sim_line.set_data(timeVector, simMag)
+        ax.relim()
+        ax.autoscale_view()
+        canvas.draw_idle()
+
+    def resume_live(self) -> None:
+        """Switch back to live CageHardware telemetry plotting."""
+        _, ax, _ = self.figs[self.totalframes]
+        ax.set_xlabel("Time (S)")
+        ax.set_ylim(-5, 45)
+        self.live_mode = True

@@ -1,19 +1,21 @@
-from Mode_GUI import RootGUI, ModeGui
+from cage_hardware import CageHardware
 from Graph_GUI import GraphGui
-from Serial_Ctrl import SerialCtrl
+from Mode_GUI import ModeGUI, RootGUI
 
-RootMaster = RootGUI()
-MySerial = SerialCtrl()
 
-ModeMaster = ModeGui(RootMaster.root, MySerial)
-GraphMaster = GraphGui(RootMaster.root, MySerial)
+def main() -> None:
+    root_master = RootGUI()
+    cage = CageHardware()
 
-#def on_closing():
-#    GraphMaster.plt.close('all')
-#    RootMaster.root.destroy()
-    
-#RootMaster.root.protocol("WM_DELETE_WINDOW", on_closing)
+    try:
+        graph_master = GraphGui(root_master.root, cage)
+        mode_master = ModeGUI(root_master.root, cage, graphs=graph_master)
 
-RootMaster.root.mainloop()
+        root_master.root.mainloop()
+    finally:
+        # Guarantees serial ports and polling thread close even on unhandled errors
+        cage.shutdown()
 
-# POTENTIAL UPDATE FIX(ES)
+
+if __name__ == "__main__":
+    main()
