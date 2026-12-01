@@ -80,7 +80,7 @@ class GraphGui:
 
         ax.set_ylabel("Magnetic Field (uT)")
         ax.set_xlabel("Time (S)")
-        ax.set_ylim(-5, 45)
+        ax.set_ylim(-5, 80)
 
         # Initialize Line2D objects once for fast in-place updates
         (self.tot_line,) = ax.plot([], [], color="black", label="Total Field")

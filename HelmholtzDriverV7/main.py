@@ -9,7 +9,7 @@ def main() -> None:
 
     try:
         graph_master = GraphGui(root_master.root, cage)
-        mode_master = ModeGUI(root_master.root, cage, graphs=graph_master)
+        mode_master = ModeGUI(root_master.root, cage)
 
         root_master.root.mainloop()
     finally:

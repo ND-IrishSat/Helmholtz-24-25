@@ -47,6 +47,7 @@ class CageHardware:
     def get_magnetometer(self):
         """Called by BOTH the GUI and gen_sim() safely at any time."""
         with self._data_lock:
+            print(self._latest_mag)
             return self._latest_mag
 
     def set_pwm(self, xp, xn, yp, yn, zp, zn): 
